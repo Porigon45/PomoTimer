@@ -57,3 +57,27 @@ test("異常終了後は保存済み時刻までの計測を復元する",()=>{
     assert.equal(after.timer.status,"paused");assert.equal(after.timer.accumulatedSeconds,15);
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
+
+test("2つの画面が同じタイマーを操作し、古い状態による上書きを防ぐ",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"pomo-"));let now=1700000000000;
+  try{
+    const s=new Store(join(dir,"state.json"),()=>now);
+    const {id}=s.invoke("addTask",{title:"論文を読む",category:"研究"});
+    s.invoke("saveTimer",{...s.timer,taskId:id,expected:s.timer});
+    const idle=s.miniState();
+    assert.equal(idle.taskTitle,"論文を読む");
+    s.invoke("toggleTimer",{expected:idle.timer});
+    assert.equal(s.timer.status,"running");
+    const running=s.miniState().timer;
+    assert.throws(()=>s.invoke("toggleTimer",{expected:idle.timer}));
+    assert.throws(()=>s.invoke("saveTimer",{...idle.timer,expected:idle.timer}));
+    now+=12000;s.invoke("toggleTimer",{expected:running});
+    assert.equal(s.timer.status,"paused");assert.equal(s.timer.accumulatedSeconds,12);
+    now+=15000;
+    s.invoke("toggleTimer",{expected:s.miniState().timer});
+    now+=18000;assert.equal(elapsed(s.timer,now),30);
+    s.invoke("finishSession",{taskId:id,mode:"focus",plannedSeconds:1500,actualSeconds:30,
+      startedAtMs:s.timer.startedAtMs!,nextMode:"short",nextPlannedSeconds:300,expected:s.timer});
+    assert.equal(s.miniState().timer.status,"idle");assert.equal(s.state().sessions.length,1);
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});

@@ -94,12 +94,24 @@ export function App() {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [notice, setNotice] = useState("");
   const [showSettings, setShowSettings] = useState(false);
+  const [miniVisible,setMiniVisible]=useState(false);
+  useEffect(()=>{
+    const off=window.pomo.onMiniVisibility(setMiniVisible);
+    void window.pomo.isMiniVisible().then(setMiniVisible);
+    return off;
+  },[]);
+  const toggleMini=()=>{void window.pomo.toggleMini().then(setMiniVisible).catch(()=>setNotice("ミニタイマーを開けませんでした"));};
   const [showFinish, setShowFinish] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [pendingMode, setPendingMode] = useState<Mode | null>(null);
   // Museからのタスク更新、OSのスリープによる一時停止を反映。
   useEffect(() => window.pomo.onChanged(() => { void queryClient.invalidateQueries({queryKey:["state"]}); }), [queryClient]);
   useEffect(() => window.pomo.onAlarm((volume) => { void playChime("alarm", volume); }), []);
+  useEffect(() => window.pomo.onStarted((volume) => { void playChime("start", volume); }), []);
+  useEffect(() => window.pomo.onFinishRequested(()=>{
+    setPendingMode(null);setConfirmReset(false);setShowFinish(true);
+    document.getElementById("timer-panel")?.scrollIntoView({block:"start"});
+  }),[]);
 
   // サーバーのタイマー状態と同期する（開始/一時停止は saveTimer で保存済みなので競合しない）
   const serverTimerJson = data ? JSON.stringify(data.timer) : "";
@@ -158,31 +170,21 @@ export function App() {
   const plannedFor = (mode: Mode) =>
     ((mode === "focus" ? settings?.focusMinutes : mode === "short" ? settings?.shortMinutes : settings?.longMinutes) ?? 25) * 60;
 
+  const refetchTimer = () => queryClient.invalidateQueries({queryKey:["state"]});
   const saveTimerMutation = useMutation({
     scope: {id:"timer"},
-    mutationFn: (t: TimerLocal) =>
-      api.saveTimer({
-        mode: t.mode,
-        taskId: t.taskId,
-        status: t.status,
-        accumulatedSeconds: t.accumulatedSeconds,
-        segmentStartedAtMs: t.segmentStartedAtMs,
-        plannedSeconds: t.plannedSeconds,
-        startedAtMs: t.startedAtMs,
-      }),
-    onSuccess: (_result, t) => {
-      const {segmentStartedAtMs,startedAtMs,...rest}=t;
-      queryClient.setQueryData<State>(["state"], old => old ? {...old,timer:{...rest,
-        segmentStartedAt:segmentStartedAtMs?new Date(segmentStartedAtMs).toISOString():null,
-        startedAt:startedAtMs?new Date(startedAtMs).toISOString():null}} : old);
-    },
-    onError: () => {setNotice("タイマー状態の保存に失敗しました。"); void api.getState({}).then(state => { queryClient.setQueryData(["state"],state); const t=state.timer; setTimer({...t,segmentStartedAtMs:t.segmentStartedAt?Date.parse(t.segmentStartedAt):null,startedAtMs:t.startedAt?Date.parse(t.startedAt):null}); });},
+    mutationFn: ({next,expected}:{next:TimerLocal;expected:TimerLocal}) => api.saveTimer({...next,expected}),
+    onSuccess: refetchTimer,
+    onError: (error) => {setNotice("タイマー状態の保存に失敗しました: "+error.message);void refetchTimer();},
   });
-
+  const toggleTimerMutation = useMutation({
+    scope: {id:"timer"},
+    mutationFn: (expected:TimerLocal)=>window.pomo.toggleTimer(expected),
+    onSuccess:refetchTimer,
+    onError:(error)=>{setNotice(error.message);void refetchTimer();},
+  });
   const applyTimer = (t: TimerLocal) => {
-    setTimer(t);
-    setNowMs(Date.now());
-    saveTimerMutation.mutate(t);
+    if(timer&&!saveTimerMutation.isPending&&!toggleTimerMutation.isPending)saveTimerMutation.mutate({next:t,expected:timer});
   };
 
   const soundOn = settings?.sound ?? true;
@@ -200,24 +202,9 @@ export function App() {
   }, [displayTime, timer]);
 
   const startPause = () => {
-    if (!timer) return;
+    if(!timer||saveTimerMutation.isPending||toggleTimerMutation.isPending||finishMutation.isPending)return;
     setNotice("");
-    if (soundOn && timer.status === "idle") void playChime("start", volume);
-    if (timer.status === "running") {
-      applyTimer({
-        ...timer,
-        status: "paused",
-        accumulatedSeconds: computeElapsed(timer),
-        segmentStartedAtMs: null,
-      });
-    } else {
-      applyTimer({
-        ...timer,
-        status: "running",
-        segmentStartedAtMs: Date.now(),
-        startedAtMs: timer.startedAtMs ?? Date.now(),
-      });
-    }
+    toggleTimerMutation.mutate(timer);
   };
 
   const switchMode = (mode: Mode, discard: boolean) => {
@@ -279,18 +266,15 @@ export function App() {
     scope: {id:"timer"},
     mutationFn: (args: Parameters<typeof api.finishSession>[0]) => api.finishSession(args),
     onSuccess: (_res, args) => {
-      setTimer({mode: args.nextMode, taskId: args.markTaskDone ? null : args.taskId, status:"idle",
-        accumulatedSeconds:0,segmentStartedAtMs:null,startedAtMs:null,plannedSeconds:args.nextPlannedSeconds});
-      setNowMs(Date.now());
       setShowFinish(false);
       setNotice(
         args.mode === "focus"
           ? `${fmtDuration(args.actualSeconds)}を記録しました。おつかれさまでした。`
           : "休憩を記録しました。",
       );
-      invalidate();
+      return invalidate();
     },
-    onError: (e) => setNotice(`記録に失敗しました: ${e instanceof Error ? e.message : "不明なエラー"}`),
+    onError: (e) => {setNotice(`記録に失敗しました: ${e instanceof Error ? e.message : "不明なエラー"}`);void invalidate();},
   });
 
   if (stateQuery.error) {
@@ -319,6 +303,7 @@ export function App() {
       </div>
     );
   }
+  const busy = saveTimerMutation.isPending || toggleTimerMutation.isPending || finishMutation.isPending;
   const mode = timer.mode;
   const bg = MODE_META[mode].bg;
   const activeTask = data.tasks.find((t) => t.id === timer.taskId) ?? null;
@@ -356,6 +341,14 @@ export function App() {
       <main className="mx-auto w-full max-w-xl px-4 pb-16">
         {/* ヘッダー操作 */}
         <div className="flex flex-wrap items-center justify-end gap-2 border-b border-white/20 py-3">
+          <button
+            type="button"
+            onClick={toggleMini}
+            aria-pressed={miniVisible}
+            className="min-h-9 rounded bg-white/20 px-3 text-sm font-medium hover:bg-white/30"
+          >
+            {miniVisible ? "ミニタイマーを隠す" : "ミニタイマー"}
+          </button>
           <button
             type="button"
             onClick={() => void window.pomo.hide()}
@@ -399,7 +392,7 @@ export function App() {
         )}
 
         {/* タイマーパネル */}
-        <section aria-label="タイマー" className="mt-6 rounded-lg bg-white/[0.13] px-4 py-6 text-center sm:px-8">
+        <section id="timer-panel" aria-label="タイマー" className="mt-6 rounded-lg bg-white/[0.13] px-4 py-6 text-center sm:px-8">
           <div className="flex flex-wrap justify-center gap-1" role="tablist" aria-label="モード">
             {(Object.keys(MODE_META) as Mode[]).map((m) => (
               <button
@@ -408,6 +401,7 @@ export function App() {
                 role="tab"
                 aria-selected={mode === m}
                 onClick={() => requestMode(m)}
+                disabled={busy}
                 className={`min-h-9 rounded px-3 text-sm sm:px-4 sm:text-base ${
                   mode === m ? "bg-black/25 font-bold" : "font-medium hover:bg-white/10"
                 }`}
@@ -444,6 +438,7 @@ export function App() {
           <button
             type="button"
             onClick={startPause}
+            disabled={busy}
             className="mt-4 w-52 max-w-full rounded bg-white py-3 text-xl font-bold uppercase tracking-wide shadow-[0_5px_0_rgba(0,0,0,0.2)] transition active:translate-y-1 active:shadow-none"
             style={{ color: bg }}
           >
@@ -537,6 +532,7 @@ export function App() {
                   mode,
                   plannedSeconds: planned,
                   actualSeconds: Math.max(1, Math.round(actual)),
+                  expected: timer,
                   startedAtMs: timer.startedAtMs ?? Date.now() - Math.round(actual) * 1000,
                   note,
                   markTaskDone: markDone,

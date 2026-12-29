@@ -28,11 +28,12 @@ export const requests = {
   updateTask: z.object({ id, title, category, estimateMinutes: estimate, done: z.boolean(), nextNote: note }),
   deleteTask: z.object({ id }),
   saveSettings: settingsSchema,
-  saveTimer: timerSchema,
+  saveTimer: timerSchema.safeExtend({ expected: timerSchema.optional() }),
+  toggleTimer: z.object({ expected: timerSchema }),
   finishSession: z.object({
     taskId: id.nullable(), mode, plannedSeconds: planned, actualSeconds: z.number().int().min(1).max(864000),
     startedAtMs: z.number().int().positive(), note: note.default(""), markTaskDone: z.boolean().default(false),
-    nextNote: note.default(""), nextMode: mode, nextPlannedSeconds: planned,
+    nextNote: note.default(""), nextMode: mode, nextPlannedSeconds: planned, expected: timerSchema.optional(),
   }),
   addManualSession: z.object({ taskId: id.nullable(), title: z.string().trim().max(120).default(""),
     category: category.default("その他"), minutes: z.number().int().min(1).max(1440), note: note.default("") }),
@@ -57,10 +58,21 @@ export type Action = keyof typeof requests;
 export type Args<K extends Action> = z.input<(typeof requests)[K]>;
 export type Result<K extends Action> = K extends "getState" ? State : K extends "addTask" | "finishSession" | "addManualSession" ? {id:number} : {ok:true};
 export type Api = { [K in Action]: (args: Args<K>) => Promise<Result<K>> };
+export interface MiniSnapshot { timer: Timer; taskTitle: string | null; }
 export interface DesktopBridge {
   invoke<K extends Action>(action: K, args: Args<K>): Promise<Result<K>>;
   onAlarm(callback: (volume: number) => void): () => void;
   onChanged(callback: () => void): () => void;
   hide(): Promise<void>;
   openDataFolder(): Promise<void>;
+  getMiniState(): Promise<MiniSnapshot>;
+  toggleTimer(expected: Timer): Promise<void>;
+  toggleMini(): Promise<boolean>;
+  hideMini(): Promise<void>;
+  isMiniVisible(): Promise<boolean>;
+  showMain(): Promise<void>;
+  requestFinish(): Promise<void>;
+  onMiniVisibility(callback: (visible: boolean) => void): () => void;
+  onFinishRequested(callback: () => void): () => void;
+  onStarted(callback: (volume: number) => void): () => void;
 }

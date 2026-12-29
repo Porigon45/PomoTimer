@@ -1,36 +1,105 @@
-import { app, BrowserWindow, ipcMain, Menu, Notification, Tray, nativeImage, powerMonitor, shell, dialog } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, Notification, Tray, nativeImage, powerMonitor, shell, dialog, screen, type IpcMainInvokeEvent } from "electron";
 import { join } from "node:path";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
-import { Store, elapsed } from "./store";
+import { Store } from "./store";
+import { timerDisplay } from "./timer-display";
 import { createApi } from "./http";
 import type { Server } from "node:http";
 
 app.setName("PomoTimer");
 app.setAppUserModelId("com.porigon45.pomotimer");
 app.commandLine.appendSwitch("autoplay-policy","no-user-gesture-required");
-let win:BrowserWindow|null=null, tray:Tray|null=null, store:Store, server:Server|null=null;
+let win:BrowserWindow|null=null, mini:BrowserWindow|null=null, tray:Tray|null=null, store:Store, server:Server|null=null;
 let quitting=false, interval:ReturnType<typeof setInterval>|null=null;
+let miniWanted=false, miniReady=false;
 let lastNotification:Notification|null=null;
-const changed=()=>{if(win&&!win.isDestroyed())win.webContents.send("pomo:changed");};
-const show=()=>{if(win&&!win.isDestroyed()){win.show();win.restore();win.focus();}};
+const iconPath=join(__dirname,"renderer","icon.png");
+const rendererPath=join(__dirname,"renderer","index.html");
+const webPreferences={preload:join(__dirname,"preload.cjs"),contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:false};
+function send(window:BrowserWindow|null,channel:string,...args:unknown[]){
+  if(window&&!window.isDestroyed()&&!window.webContents.isDestroyed())window.webContents.send(channel,...args);
+}
+function authorize(event:IpcMainInvokeEvent,allowed:"main"|"mini"|"both"){
+  if((allowed!=="mini"&&event.sender===win?.webContents)||(allowed!=="main"&&event.sender===mini?.webContents))return;
+  throw new Error("Unauthorized renderer");
+}
+const show=()=>{if(win&&!win.isDestroyed()){if(win.isMinimized())win.restore();win.show();win.focus();}};
+function nativeProgress(){
+  if(!store)return;
+  const t=store.timer,d=timerDisplay(t);
+  if(win&&!win.isDestroyed()&&process.platform==="win32")
+    win.setProgressBar(d.taskbarProgress,{mode:d.taskbarMode});
+  tray?.setToolTip(t.status==="idle"?"PomoTimer":`PomoTimer | ${d.clock}${t.status==="paused"?" (一時停止)":""}`);
+}
+const changed=()=>{send(win,"pomo:changed");send(mini,"pomo:changed");nativeProgress();};
 const pause=()=>{if(store?.pause())changed();};
+function secureWindow(window:BrowserWindow){
+  window.webContents.setWindowOpenHandler(()=>({action:"deny"}));
+  window.webContents.on("will-navigate",e=>e.preventDefault());
+}
 function makeWindow(){
   win=new BrowserWindow({width:650,height:850,minWidth:410,minHeight:430,show:false,autoHideMenuBar:true,
-    title:"PomoTimer",backgroundColor:"#ba4949",icon:join(__dirname,"renderer","icon.png"),
-    webPreferences:{preload:join(__dirname,"preload.cjs"),contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:false}});
-  win.webContents.setWindowOpenHandler(()=>({action:"deny"}));
-  win.webContents.on("will-navigate",e=>e.preventDefault());
-  win.on("ready-to-show",()=>win?.show());
+    title:"PomoTimer",backgroundColor:"#ba4949",icon:iconPath,webPreferences});
+  secureWindow(win);
+  win.on("ready-to-show",()=>{win?.show();nativeProgress();});
+  win.on("restore",nativeProgress);
   win.on("close",e=>{if(!quitting){e.preventDefault();win?.hide();}});
   win.on("query-session-end",()=>pause());
   win.on("closed",()=>{win=null;});
-  void win.loadFile(join(__dirname,"renderer","index.html"));
+  void win.loadFile(rendererPath);
+}
+
+function miniVisibilityChanged(){
+  send(win,"pomo:mini-visibility",miniWanted);
+  if(!quitting)trayMenu();
+}
+function repositionIfNeeded(window:BrowserWindow){
+  const bounds=window.getBounds(),area=screen.getDisplayMatching(bounds).workArea;
+  const x=Math.max(area.x,Math.min(bounds.x,area.x+area.width-bounds.width));
+  const y=Math.max(area.y,Math.min(bounds.y,area.y+area.height-bounds.height));
+  if(x!==bounds.x||y!==bounds.y)window.setPosition(x,y);
+}
+function makeMini(){
+  const area=screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  const width=284,height=120;
+  miniReady=false;
+  const window=new BrowserWindow({width,height,x:area.x+Math.max(0,area.width-width-16),y:area.y+Math.max(0,area.height-height-16),
+    show:false,frame:false,alwaysOnTop:true,skipTaskbar:true,resizable:false,minimizable:false,maximizable:false,fullscreenable:false,
+    title:"PomoTimer ミニタイマー",backgroundColor:"#ba4949",icon:iconPath,webPreferences});
+  mini=window;secureWindow(window);
+  window.on("ready-to-show",()=>{
+    if(mini!==window)return;
+    miniReady=true;
+    if(miniWanted){repositionIfNeeded(window);window.showInactive();}
+  });
+  window.on("close",e=>{if(!quitting){e.preventDefault();hideMini();}});
+  window.on("closed",()=>{if(mini===window){mini=null;miniReady=false;miniWanted=false;miniVisibilityChanged();}});
+  void window.loadFile(rendererPath,{query:{view:"mini"}}).catch(error=>{
+    console.error("Mini timer failed to load",error);
+    if(mini===window&&!window.isDestroyed())window.destroy();
+  });
+}
+function showMini(){
+  miniWanted=true;
+  if(!mini||mini.isDestroyed())makeMini();
+  else if(miniReady){repositionIfNeeded(mini);mini.showInactive();send(mini,"pomo:changed");}
+  miniVisibilityChanged();
+}
+function hideMini(){
+  miniWanted=false;
+  mini?.hide();
+  miniVisibilityChanged();
+}
+function toggleMini(){
+  if(miniWanted)hideMini();else showMini();
+  return miniWanted;
 }
 function trayMenu(){
-  if(!tray)return;
+  if(!tray||tray.isDestroyed())return;
   tray.setContextMenu(Menu.buildFromTemplate([
     {label:"PomoTimer を開く",click:show},
+    {label:"ミニタイマー",type:"checkbox",checked:miniWanted,click:toggleMini},
     {label:"データフォルダを開く",click:()=>void shell.openPath(app.getPath("userData"))},
     {label:"Windows起動時に開始",type:"checkbox",checked:app.getLoginItemSettings().openAtLogin,click:item=>{
       app.setLoginItemSettings({openAtLogin:item.checked});trayMenu();
@@ -41,37 +110,51 @@ function trayMenu(){
 function tick(){
   if(!store)return;
   store.checkpoint();
-  const t=store.timer, remaining=t.plannedSeconds-elapsed(t);
-  if(t.status==="running"||t.status==="paused"){
-    const sec=Math.floor(Math.abs(remaining)),str=`${remaining<0?"+":""}${Math.floor(sec/60)}:${String(sec%60).padStart(2,"0")}`;
-    tray?.setToolTip(`PomoTimer | ${str}${t.status==="paused"?" (一時停止)":""}`);
-  }else tray?.setToolTip("PomoTimer");
+  const t=store.timer;
+  nativeProgress();
   if(!store.takeAlarm())return;
-  if(store.settings.sound&&store.settings.volume>0)win?.webContents.send("pomo:alarm",store.settings.volume);
+  if(store.settings.sound&&store.settings.volume>0)send(win,"pomo:alarm",store.settings.volume);
   if(Notification.isSupported()){
     lastNotification=new Notification({title:"PomoTimer",body:t.mode==="focus"?"予定時間に到達しました。超過時間も記録します。":"休憩の予定時間が終了しました。",silent:true});
     lastNotification.on("click",show);lastNotification.show();
   }
+}
+function toggleTimer(expected:unknown){
+  const wasIdle=store.timer.status==="idle";
+  store.dispatch("toggleTimer",{expected});
+  changed();
+  if(wasIdle&&store.settings.sound&&store.settings.volume>0)send(win,"pomo:started",store.settings.volume);
 }
 if(!app.requestSingleInstanceLock()){app.quit();}else{
   app.on("second-instance",show);
   app.whenReady().then(()=>{
     const data=app.getPath("userData");
     store=new Store(join(data,"state.json"));
-    // 前回の異常終了で走行状態が残っていた場合は一時停止する。
-    // 15秒間隔の保存時刻を使い、停止中の時間を集計しない。
     store.recover();
     const keyPath=join(data,"api-key.txt");
     if(!existsSync(keyPath))writeFileSync(keyPath,randomBytes(32).toString("hex")+"\n",{mode:0o600});
     const key=readFileSync(keyPath,"utf8").trim();
     ipcMain.handle("pomo:action",(event,action:string,args:unknown)=>{
-      if(event.sender!==win?.webContents)throw new Error("Unauthorized renderer");
-      return store.dispatch(action,args);
+      authorize(event,"main");
+      const result=store.dispatch(action,args);
+      if(action!=="getState")changed();
+      return result;
     });
-    ipcMain.handle("pomo:hide",()=>win?.hide());
-    ipcMain.handle("pomo:data-folder",()=>shell.openPath(data));
+    ipcMain.handle("pomo:hide",event=>{authorize(event,"main");win?.hide();});
+    ipcMain.handle("pomo:data-folder",event=>{authorize(event,"main");return shell.openPath(data);});
+    ipcMain.handle("pomo:mini-state",event=>{authorize(event,"mini");return store.miniState();});
+    ipcMain.handle("pomo:toggle-timer",(event,expected:unknown)=>{authorize(event,"both");toggleTimer(expected);});
+    ipcMain.handle("pomo:toggle-mini",event=>{authorize(event,"main");return toggleMini();});
+    ipcMain.handle("pomo:hide-mini",event=>{authorize(event,"mini");hideMini();});
+    ipcMain.handle("pomo:mini-visible",event=>{authorize(event,"main");return miniWanted;});
+    ipcMain.handle("pomo:show-main",event=>{authorize(event,"mini");show();});
+    ipcMain.handle("pomo:request-finish",event=>{
+      authorize(event,"mini");
+      if(timerDisplay(store.timer).elapsedSeconds<1||store.timer.status==="idle")return;
+      show();send(win,"pomo:finish-requested");
+    });
     makeWindow();
-    tray=new Tray(nativeImage.createFromPath(join(__dirname,"renderer","icon.png")));
+    tray=new Tray(nativeImage.createFromPath(iconPath));
     tray.on("click",show);trayMenu();
     interval=setInterval(()=>{try{tick();}catch(error){console.error("Timer check failed",error);}},500);
     powerMonitor.on("suspend",pause);

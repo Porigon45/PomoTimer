@@ -1,0 +1,37 @@
+.mini-card {
+  height: 100vh;
+  width: 100vw;
+  overflow: hidden;
+  box-sizing: border-box;
+  color: white;
+  padding: 8px 11px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-family: "Segoe UI", system-ui, "Meiryo", sans-serif;
+  user-select: none;
+  border: 1px solid rgb(255 255 255 / 20%);
+}
+.mini-top { display: flex; align-items: center; height: 24px; gap: 4px; }
+.mini-drag {
+  display: flex; min-width: 0; flex: 1; gap: 6px; align-items: center; height: 24px;
+  -webkit-app-region: drag;
+}
+.mini-grip { font-size: 17px; letter-spacing: -4px; opacity: .65; padding-right: 3px; }
+.mini-task { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; }
+.mini-card button { -webkit-app-region: no-drag; cursor: pointer; border: 0; border-radius: 5px; min-height: 0; font-weight: 650; }
+.mini-card button:focus-visible { outline: 2px solid #ffd166; outline-offset: 1px; }
+.mini-card button:disabled { opacity: .42; cursor: default; }
+.mini-icon { width: 24px; height: 24px; line-height: 24px; color: #fff; background: transparent; font-size: 17px; }
+.mini-icon:hover { background: rgb(255 255 255 / 18%); }
+.mini-middle { display: flex; height: 40px; align-items: center; justify-content: space-between; gap: 6px; }
+.mini-clock { font-size: 32px; line-height: 1; letter-spacing: -1px; font-weight: 750; font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 0; }
+.mini-over { color: #ffd166; }
+.mini-buttons { display: flex; align-items: center; flex-shrink: 0; gap: 4px; }
+.mini-control { background: #fff; color: #282828; font-size: 11px; padding: 0 8px; min-width: 54px; height: 30px; }
+.mini-finish { background: rgb(0 0 0 / 23%); color: #fff; font-size: 11px; padding: 0 8px; height: 30px; }
+.mini-control:not(:disabled):hover { background: #f1f1f1; }
+.mini-finish:not(:disabled):hover { background: rgb(0 0 0 / 34%); }
+.mini-status { margin-top: auto; font-size: 11px; line-height: 14px; color: rgb(255 255 255 / 88%); white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.mini-track { height: 4px; flex-shrink: 0; border-radius: 4px; background: rgb(255 255 255 / 23%); overflow: hidden; }
+.mini-track > div { height: 100%; border-radius: inherit; transition: width .2s linear; }

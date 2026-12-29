@@ -1,7 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from "node:fs";
 import { dirname } from "node:path";
 import { z } from "zod";
-import { requests, sessionSchema, settingsSchema, taskSchema, timerSchema, type Action, type Args, type Result, type State, type Timer, type Mode } from "./contracts";
+import { requests, sessionSchema, settingsSchema, taskSchema, timerSchema, type Action, type Args, type Result, type State, type Timer, type Mode, type MiniSnapshot } from "./contracts";
+import { elapsed } from "./timer-display";
+export { elapsed } from "./timer-display";
 const persistedSchema = z.object({
   version: z.literal(1), tasks: z.array(taskSchema), sessions: z.array(sessionSchema),
   settings: settingsSchema, timer: timerSchema, nextTaskId: z.number().int().positive(),
@@ -11,8 +13,6 @@ type Persisted = z.infer<typeof persistedSchema>;
 const idle = (mode: Mode = "focus", plannedSeconds = 1500, taskId: number|null = null): Timer =>
   ({ mode, taskId, plannedSeconds, status:"idle", accumulatedSeconds:0, segmentStartedAtMs:null, startedAtMs:null });
 const iso = (ms: number|null) => ms == null ? null : new Date(ms).toISOString();
-export const elapsed = (t: Timer, now = Date.now()) =>
-  t.accumulatedSeconds + (t.status === "running" && t.segmentStartedAtMs != null ? Math.max(0, (now-t.segmentStartedAtMs)/1000) : 0);
 export const alarmKey = (t: Timer) => `${t.startedAtMs}-${t.plannedSeconds}`;
 export class Store {
   private data: Persisted;
@@ -47,6 +47,10 @@ export class Store {
   }
   get timer(): Timer {return structuredClone(this.data.timer);}
   get settings() {return structuredClone(this.data.settings);}
+  miniState(): MiniSnapshot {
+    const timer=this.timer;
+    return {timer, taskTitle:this.data.tasks.find(task=>task.id===timer.taskId)?.title??null};
+  }
   takeAlarm(): boolean {
     const t=this.data.timer;
     if(t.status!=="running" || elapsed(t,this.now())<t.plannedSeconds || this.data.lastAlarm===alarmKey(t)) return false;
@@ -88,12 +92,23 @@ export class Store {
       }
       case "saveSettings":d.settings=requests.saveSettings.parse(input);break;
       case "saveTimer":{
-        const t=requests.saveTimer.parse(input);if(t.taskId!==null)getTask(t.taskId);
+        const {expected,...t}=requests.saveTimer.parse(input);
+        if(expected && JSON.stringify(expected)!==JSON.stringify(d.timer))throw new Error("タイマーが変更されました。もう一度操作してください");
+        if(t.taskId!==null)getTask(t.taskId);
         d.timer=t;break;
+      }
+      case "toggleTimer":{
+        const {expected}=requests.toggleTimer.parse(input),t=d.timer;
+        if(JSON.stringify(expected)!==JSON.stringify(t))throw new Error("タイマーが変更されました。もう一度操作してください");
+        d.timer=t.status==="running"
+          ? {...t,status:"paused",accumulatedSeconds:Math.min(864000,elapsed(t,now)),segmentStartedAtMs:null}
+          : {...t,status:"running",segmentStartedAtMs:now,startedAtMs:t.startedAtMs??now};
+        break;
       }
       case "finishSession":{
         const a=requests.finishSession.parse(input);
         const timer=d.timer;
+        if(a.expected&&JSON.stringify(a.expected)!==JSON.stringify(timer))throw new Error("タイマーが変更されました。もう一度操作してください");
         if(timer.status==="idle" || timer.startedAtMs!==a.startedAtMs || timer.mode!==a.mode || timer.taskId!==a.taskId)
           throw new Error("タイマーが更新済みです。再読み込みしてください");
         const t=a.taskId===null?null:getTask(a.taskId);

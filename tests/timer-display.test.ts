@@ -1,0 +1,20 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {timerDisplay} from "../desktop/timer-display";
+import type {Timer} from "../desktop/contracts";
+const idle:Timer={mode:"focus",taskId:null,status:"idle",accumulatedSeconds:0,segmentStartedAtMs:null,plannedSeconds:900,startedAtMs:null};
+const start=1700000000000;
+test("タスクバー進捗とミニ表示が同じ時間を使う",()=>{
+  const initial=timerDisplay(idle,start);
+  assert.equal(initial.clock,"15:00");assert.equal(initial.taskbarProgress,-1);assert.equal(initial.taskbarMode,"none");
+  const running:Timer={...idle,status:"running",segmentStartedAtMs:start,startedAtMs:start};
+  const d=timerDisplay(running,start+450000);
+  assert.equal(d.clock,"07:30");assert.equal(d.progress,.5);assert.equal(d.taskbarMode,"normal");
+  const pause:Timer={...running,status:"paused",accumulatedSeconds:450,segmentStartedAtMs:null};
+  const p=timerDisplay(pause,start+800000);
+  assert.equal(p.progress,.5);assert.equal(p.clock,"07:30");assert.equal(p.taskbarMode,"paused");
+  const end=timerDisplay(running,start+900000);
+  assert.equal(end.clock,"00:00");assert.equal(end.progress,1);
+  const over=timerDisplay(running,start+903000);
+  assert.equal(over.clock,"+00:03");assert.equal(over.overtime,true);assert.equal(over.taskbarProgress,1);
+});
