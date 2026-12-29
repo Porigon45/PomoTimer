@@ -4,6 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { Store } from "./store";
 import { timerDisplay } from "./timer-display";
+import { shouldShowWindowsNotification } from "./notifications";
 import { createApi } from "./http";
 import type { Server } from "node:http";
 
@@ -113,8 +114,10 @@ function tick(){
   const t=store.timer;
   nativeProgress();
   if(!store.takeAlarm())return;
-  if(store.settings.sound&&store.settings.volume>0)send(win,"pomo:alarm",store.settings.volume);
-  if(Notification.isSupported()){
+  const settings=store.settings;
+  if(settings.sound&&settings.volume>0)send(win,"pomo:alarm",settings.volume);
+  const miniVisible=!!mini&&!mini.isDestroyed()&&mini.isVisible();
+  if(shouldShowWindowsNotification(settings,miniVisible)&&Notification.isSupported()){
     lastNotification=new Notification({title:"PomoTimer",body:t.mode==="focus"?"予定時間に到達しました。超過時間も記録します。":"休憩の予定時間が終了しました。",silent:true});
     lastNotification.on("click",show);lastNotification.show();
   }

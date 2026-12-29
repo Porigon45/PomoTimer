@@ -14,6 +14,7 @@ export const settingsSchema = z.object({
   shortMinutes: z.number().int().min(1).max(120),
   longMinutes: z.number().int().min(1).max(240),
   sound: z.boolean(), volume: z.number().int().min(0).max(100),
+  windowsNotificationWhileMiniVisible: z.boolean().default(true),
 });
 export const timerSchema = z.object({
   mode, taskId: id.nullable(), status: z.enum(["idle", "running", "paused"]),

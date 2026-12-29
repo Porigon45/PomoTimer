@@ -19,7 +19,7 @@ export class Store {
   constructor(private path: string, private now = () => Date.now()) {
     mkdirSync(dirname(path), {recursive:true});
     this.data = existsSync(path) ? persistedSchema.parse(JSON.parse(readFileSync(path,"utf8"))) :
-      {version:1, tasks:[], sessions:[], settings:{focusMinutes:25,shortMinutes:5,longMinutes:15,sound:true,volume:100},
+      {version:1, tasks:[], sessions:[], settings:{focusMinutes:25,shortMinutes:5,longMinutes:15,sound:true,volume:100,windowsNotificationWhileMiniVisible:true},
       timer:idle(),nextTaskId:1,nextSessionId:1,lastAlarm:null,lastActiveAt:null};
     if (!existsSync(path)) this.save(this.data);
   }

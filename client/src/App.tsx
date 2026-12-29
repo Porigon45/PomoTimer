@@ -445,9 +445,12 @@ export function App() {
             {timer.status === "running" ? "一時停止" : timer.status === "paused" ? "再開" : "スタート"}
           </button>
 
-          {timer.status === "running" && soundOn && (
+          {timer.status === "running" && (
             <p className="mx-auto mt-3 max-w-md text-xs text-white/70">
-              予定時間に音とWindows通知で知らせます。ウィンドウを閉じても計測は続きます。
+              {miniVisible && !settings.windowsNotificationWhileMiniVisible
+                ? (soundOn ? "予定時間に音で知らせます（Windows通知はオフ）。" : "ミニタイマー表示中はWindows通知・通知音ともにオフです。")
+                : (soundOn ? "予定時間に音とWindows通知で知らせます。" : "予定時間にWindows通知で知らせます。")}
+              ウィンドウを閉じても計測は続きます。
             </p>
           )}
 
@@ -618,6 +621,7 @@ function SettingsPanel({
   const [long, setLong] = useState(String(settings.longMinutes));
   const [sound, setSound] = useState(settings.sound);
   const [volume, setVolume] = useState(settings.volume);
+  const [windowsNotificationWhileMiniVisible,setWindowsNotificationWhileMiniVisible]=useState(settings.windowsNotificationWhileMiniVisible);
   const [testMessage, setTestMessage] = useState("");
 
   const save = useMutation({
@@ -628,6 +632,7 @@ function SettingsPanel({
         longMinutes: Number(long),
         sound,
         volume,
+        windowsNotificationWhileMiniVisible,
       }),
     onSuccess: () =>
       onSaved({
@@ -636,6 +641,7 @@ function SettingsPanel({
         longMinutes: Number(long),
         sound,
         volume,
+        windowsNotificationWhileMiniVisible,
       }),
     onError: (e) => onError(`設定の保存に失敗しました: ${e instanceof Error ? e.message : ""}`),
   });
@@ -691,8 +697,20 @@ function SettingsPanel({
         予定時間に達したら音で知らせる（タイマーは止まりません）
       </label>
       <p className="mt-1 text-xs text-[#6b7280]">
-        ウィンドウを閉じてもタスクトレイで動作します。PCのスリープ時、アプリ終了時は一時停止します。通知はWindowsの通知設定にも従います。
+        ウィンドウを閉じてもタスクトレイで動作します。PCのスリープ時、アプリ終了時は一時停止します。
       </p>
+      <div className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-[#e5e7eb] px-3 py-2.5">
+        <div className="min-w-0">
+          <p id="mini-windows-notification-label" className="text-sm font-medium">ミニタイマー表示中のWindows通知</p>
+          <p id="mini-windows-notification-help" className="mt-0.5 text-xs text-[#6b7280]">オフにすると、ミニタイマー表示中のみWindows通知を出しません。通知音は上の音の設定に従います。</p>
+        </div>
+        <button type="button" role="switch" aria-checked={windowsNotificationWhileMiniVisible}
+          aria-labelledby="mini-windows-notification-label" aria-describedby="mini-windows-notification-help"
+          onClick={()=>setWindowsNotificationWhileMiniVisible(value=>!value)}
+          className={`relative h-6 min-h-0 w-11 shrink-0 rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ba4949] ${windowsNotificationWhileMiniVisible?"bg-[#ba4949]":"bg-[#9ca3af]"}`}>
+          <span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${windowsNotificationWhileMiniVisible?"translate-x-5":"translate-x-0"}`}/>
+        </button>
+      </div>
       <div className="mt-2">
         <div className="flex items-baseline justify-between text-sm">
           <label htmlFor="volume-slider" className="text-[#6b7280]">
