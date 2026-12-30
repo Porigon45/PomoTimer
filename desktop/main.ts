@@ -6,16 +6,22 @@ import { Store } from "./store";
 import { timerDisplay } from "./timer-display";
 import { shouldShowWindowsNotification } from "./notifications";
 import { createApi } from "./http";
+import { CloudSync, cloudConfigSchema } from "./cloud-sync";
+import type { ConflictChoice } from "./sync-data";
 import type { Server } from "node:http";
 
+const appId="com.porigon45.pomotimer";
 app.setName("PomoTimer");
-app.setAppUserModelId("com.porigon45.pomotimer");
+app.setAppUserModelId(appId);
 app.commandLine.appendSwitch("autoplay-policy","no-user-gesture-required");
 let win:BrowserWindow|null=null, mini:BrowserWindow|null=null, tray:Tray|null=null, store:Store, server:Server|null=null;
 let quitting=false, interval:ReturnType<typeof setInterval>|null=null;
 let miniWanted=false, miniReady=false;
 let lastNotification:Notification|null=null;
+let cloudSync:CloudSync|null=null, cloudPoll:ReturnType<typeof setInterval>|undefined;
+let cloudTimer:ReturnType<typeof setTimeout>|undefined, cloudStatus="未同期";
 const iconPath=join(__dirname,"renderer","icon.png");
+const windowsIconPath=join(__dirname,"renderer","icon.ico");
 const rendererPath=join(__dirname,"renderer","index.html");
 const webPreferences={preload:join(__dirname,"preload.cjs"),contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:false};
 function send(window:BrowserWindow|null,channel:string,...args:unknown[]){
@@ -35,6 +41,25 @@ function nativeProgress(){
 }
 const changed=()=>{send(win,"pomo:changed");send(mini,"pomo:changed");nativeProgress();};
 const pause=()=>{if(store?.pause())changed();};
+async function syncCloud(choice?:ConflictChoice){
+  if(!cloudSync||quitting)return;
+  try{cloudStatus=await cloudSync.run(choice);}
+  catch{cloudStatus="接続できませんでした。次回に再試行します";}
+  trayMenu();
+}
+function queueCloud(){
+  if(!cloudSync||quitting)return;
+  clearTimeout(cloudTimer);
+  cloudTimer=setTimeout(()=>void syncCloud(),5000);
+}
+async function resolveCloudConflict(){
+  const {response}=await dialog.showMessageBox({
+    type:"question", title:"Neon同期", message:cloudStatus,
+    detail:"競合している項目で採用する値を選択してください。競合していない変更は両方を反映します。",
+    buttons:["後で決める","このPCの値を使う","Neonの値を使う"], cancelId:0, defaultId:0,
+  });
+  if(response!==0)await syncCloud(response===1?"desktop":"cloud");
+}
 function secureWindow(window:BrowserWindow){
   window.webContents.setWindowOpenHandler(()=>({action:"deny"}));
   window.webContents.on("will-navigate",e=>e.preventDefault());
@@ -42,6 +67,14 @@ function secureWindow(window:BrowserWindow){
 function makeWindow(){
   win=new BrowserWindow({width:650,height:850,minWidth:410,minHeight:430,show:false,autoHideMenuBar:true,
     title:"PomoTimer",backgroundColor:"#ba4949",icon:iconPath,webPreferences});
+  if(process.platform==="win32"&&process.defaultApp){
+    win.setAppDetails({
+      appId,
+      appIconPath:windowsIconPath,
+      relaunchCommand:`"${process.execPath}" "${app.getAppPath()}"`,
+      relaunchDisplayName:"PomoTimer",
+    });
+  }
   secureWindow(win);
   win.on("ready-to-show",()=>{win?.show();nativeProgress();});
   win.on("restore",nativeProgress);
@@ -102,6 +135,11 @@ function trayMenu(){
     {label:"PomoTimer を開く",click:show},
     {label:"ミニタイマー",type:"checkbox",checked:miniWanted,click:toggleMini},
     {label:"データフォルダを開く",click:()=>void shell.openPath(app.getPath("userData"))},
+    ...(cloudSync?[
+      {label:`Neon: ${cloudStatus}`,enabled:false},
+      {label:"Neonと今すぐ同期",click:()=>void syncCloud()},
+      ...(cloudStatus.startsWith("競合")?[{label:"同期の競合を解決",click:()=>void resolveCloudConflict()}]:[]),
+    ]:[]),
     {label:"Windows起動時に開始",type:"checkbox",checked:app.getLoginItemSettings().openAtLogin,click:item=>{
       app.setLoginItemSettings({openAtLogin:item.checked});trayMenu();
     }},
@@ -134,6 +172,11 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
     const data=app.getPath("userData");
     store=new Store(join(data,"state.json"));
     store.recover();
+    const cloudPath=join(data,"neon-sync.json");
+    if(existsSync(cloudPath)){
+      try{cloudSync=new CloudSync(store,cloudConfigSchema.parse(JSON.parse(readFileSync(cloudPath,"utf8"))),changed);}
+      catch{dialog.showErrorBox("PomoTimer Neon同期","neon-sync.json の設定を確認してください。タイマーは引き続き使えます。");}
+    }
     const keyPath=join(data,"api-key.txt");
     if(!existsSync(keyPath))writeFileSync(keyPath,randomBytes(32).toString("hex")+"\n",{mode:0o600});
     const key=readFileSync(keyPath,"utf8").trim();
@@ -141,6 +184,7 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
       authorize(event,"main");
       const result=store.dispatch(action,args);
       if(action!=="getState")changed();
+      if(["addTask","updateTask","deleteTask","finishSession","addManualSession","deleteSession"].includes(action))queueCloud();
       return result;
     });
     ipcMain.handle("pomo:hide",event=>{authorize(event,"main");win?.hide();});
@@ -162,11 +206,16 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
     interval=setInterval(()=>{try{tick();}catch(error){console.error("Timer check failed",error);}},500);
     powerMonitor.on("suspend",pause);
     powerMonitor.on("shutdown",pause);
-    server=createApi(store,key,changed);
+    powerMonitor.on("resume",()=>void syncCloud());
+    if(cloudSync){
+      cloudPoll=setInterval(()=>void syncCloud(),15*60*1000);
+      void syncCloud();
+    }
+    server=createApi(store,key,()=>{changed();queueCloud();});
     server.on("error",error=>dialog.showErrorBox("PomoTimer API",`APIを起動できませんでした。タイマーは引き続き利用できます。\n${error.message}`));
     server.listen(47831,"127.0.0.1");
   }).catch(error=>{dialog.showErrorBox("PomoTimer 起動エラー",String(error));app.quit();});
 }
-app.on("before-quit",()=>{quitting=true;pause();if(interval)clearInterval(interval);server?.close();tray?.destroy();});
+app.on("before-quit",()=>{quitting=true;pause();if(interval)clearInterval(interval);clearInterval(cloudPoll);clearTimeout(cloudTimer);server?.close();tray?.destroy();});
 app.on("window-all-closed",()=>{if(quitting)app.quit();});
 app.on("activate",show);

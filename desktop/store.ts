@@ -3,11 +3,13 @@ import { dirname } from "node:path";
 import { z } from "zod";
 import { requests, sessionSchema, settingsSchema, taskSchema, timerSchema, type Action, type Args, type Result, type State, type Timer, type Mode, type MiniSnapshot } from "./contracts";
 import { elapsed } from "./timer-display";
+import { taskTotals, syncStateSchema, type Records, type SyncState } from "./sync-data";
 export { elapsed } from "./timer-display";
 const persistedSchema = z.object({
   version: z.literal(1), tasks: z.array(taskSchema), sessions: z.array(sessionSchema),
   settings: settingsSchema, timer: timerSchema, nextTaskId: z.number().int().positive(),
   nextSessionId: z.number().int().positive(), lastAlarm: z.string().nullable(), lastActiveAt: z.number().nullable().default(null),
+  sync: syncStateSchema.optional(),
 });
 type Persisted = z.infer<typeof persistedSchema>;
 const idle = (mode: Mode = "focus", plannedSeconds = 1500, taskId: number|null = null): Timer =>
@@ -31,19 +33,25 @@ export class Store {
   }
   state(): State {
     const {tasks,sessions,settings,timer} = this.data;
-    const totals = new Map<number,{actualSeconds:number;sessionCount:number;pomodoroCount:number}>();
-    for(const s of sessions) {
-      if(s.mode!=="focus" || s.taskId===null) continue;
-      const a=totals.get(s.taskId) ?? {actualSeconds:0,sessionCount:0,pomodoroCount:0};
-      a.actualSeconds+=s.actualSeconds; a.sessionCount++; if(s.actualSeconds>=s.plannedSeconds) a.pomodoroCount++;
-      totals.set(s.taskId,a);
-    }
     const {segmentStartedAtMs,startedAtMs,...t}=timer;
     return structuredClone({
-      tasks:tasks.map(task=>({...task,...(totals.get(task.id)??{actualSeconds:0,sessionCount:0,pomodoroCount:0})})).sort((a,b)=>Number(a.done)-Number(b.done)||a.id-b.id),
+      tasks:taskTotals({tasks,sessions}),
       sessions:[...sessions].sort((a,b)=>b.endedAt.localeCompare(a.endedAt)||b.id-a.id),
       settings,timer:{...t,segmentStartedAt:iso(segmentStartedAtMs),startedAt:iso(startedAtMs)}
     });
+  }
+  syncData() {
+    const { tasks, sessions, sync } = this.data;
+    return structuredClone({ tasks, sessions, sync });
+  }
+  saveSync(sync: SyncState, records?: Records) {
+    const next = { ...this.data, ...records, sync };
+    if (records && next.timer.taskId !== null && !records.tasks.some(task => task.id === next.timer.taskId)) {
+      if (next.timer.status !== "idle") return false;
+      next.timer = { ...next.timer, taskId: null };
+    }
+    this.save(next);
+    return true;
   }
   get timer(): Timer {return structuredClone(this.data.timer);}
   get settings() {return structuredClone(this.data.settings);}

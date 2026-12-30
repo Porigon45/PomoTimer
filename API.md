@@ -82,4 +82,19 @@ Invoke-RestMethod "http://127.0.0.1:47831/api/tasks" -Headers $headers
 
 ## 外部接続について
 
+### Neon経由でMuseに接続する
+
+MuseにはNeon FunctionのHTTPS URLとMuse専用キーを登録します。認証は従来どおり
+`Authorization: Bearer <MUSE_KEY>` です。まず `GET /api/health` で疎通を確認してください。
+クラウド側では `GET /api/tasks`、`POST /api/tasks`、`PATCH /api/tasks/:id`、
+`GET /api/sessions`、`GET /api/statistics` を利用できます。
+
+PomoTimerのデータフォルダに `neon-sync.json` を置くと、起動時、タスク・実績の変更後、PCの復帰時、
+および15分ごとに同期します。`url` はFunctionのHTTPSベースURL、`key` はPCの同期専用キーです。
+トレイの「Neonと今すぐ同期」でも実行できます。競合が報告された場合はトレイで採用する値を選べます。
+対象は1台のPomoTimerとMuseです。タスクと作業実績を同期し、タイマーと設定はPC内に保存します。
+PCがオフの間のMuseでの変更は、次回同期時に反映されます。
+
+### ローカルAPIへの接続
+
 APIは既定でループバックにのみバインドしています。Museと同じTailscaleネットワークにPCを参加させられる場合、Tailscale ServeのHTTPSリバースプロキシを利用して接続できます。環境やバージョンによって設定手順が異なるため、Museのネットワーク到達性を確認してから設定してください。インターネットに生のHTTPを直接公開しないでください。HTTPSエンドポイントとキーをMuseの安全な保管庫に登録し、まずhealthを試してください。

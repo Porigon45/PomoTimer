@@ -4,5 +4,5 @@
     "lib":["ES2022","DOM","DOM.Iterable"],"jsx":"react-jsx","strict":true,
     "skipLibCheck":true,"esModuleInterop":true,"noEmit":true,"types":["node","react","react-dom"]
   },
-  "include":["client/src/**/*.ts","client/src/**/*.tsx","desktop/**/*.ts","tests/**/*.ts","vite.config.ts"]
+  "include":["client/src/**/*.ts","client/src/**/*.tsx","desktop/**/*.ts","neon/**/*.ts","tests/**/*.ts","vite.config.ts"]
 }

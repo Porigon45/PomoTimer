@@ -7,8 +7,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",
-    "build": "vite build && esbuild desktop/main.ts desktop/preload.ts --bundle --platform=node --format=cjs --external:electron --outdir=dist --out-extension:.js=.cjs",
-    "start": "npm run build && electron .",
+    "build": "vite build && node scripts/build-windows-icon.cjs && esbuild desktop/main.ts desktop/preload.ts --bundle --platform=node --format=cjs --external:electron --outdir=dist --out-extension:.js=.cjs",
+    "start": "npm run build && node scripts/start-desktop.cjs",
     "dist:win": "npm run build && electron-builder --win nsis portable --x64"
   },
   "dependencies": {
@@ -18,13 +18,18 @@
     "zod": "4.4.3"
   },
   "devDependencies": {
+    "@neon/functions": "^0.12.2",
     "@tailwindcss/vite": "^4.1.13",
     "@types/node": "^24.0.0",
+    "@types/pg": "^8.23.1",
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",
     "electron": "^41.0.0",
     "electron-builder": "^26.0.0",
     "esbuild": "^0.25.0",
+    "pg": "^8.23.1",
+    "pngjs": "^7.0.0",
+    "resedit": "^1.7.2",
     "tailwindcss": "^4.1.13",
     "tailwindcss-safe-area": "1.3.0",
     "tsx": "^4.20.0",
@@ -42,6 +47,7 @@
       "package.json"
     ],
     "win": {
+      "icon": "dist/renderer/icon.ico",
       "target": [
         "nsis",
         "portable"

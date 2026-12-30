@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { timingSafeEqual } from "node:crypto";
 import { ZodError } from "zod";
 import type { Store } from "./store";
+import { statistics } from "./sync-data";
 
 function authorized(header:string|undefined,key:string) {
   const given=Buffer.from(header??""), expected=Buffer.from("Bearer "+key);
@@ -35,17 +36,7 @@ export function createApi(store:Store,key:string,onChange:()=>void=()=>{}) {
           if((lo!==null&&!Number.isFinite(lo))||(hi!==null&&!Number.isFinite(hi)))throw new Error("Invalid date");
           return json(res,200,{sessions:state.sessions.filter(s=>(lo===null||Date.parse(s.endedAt)>=lo)&&(hi===null||Date.parse(s.endedAt)<hi))});
         }
-        if(path==="/api/statistics"){
-          const cats=new Map<string,{category:string; completedTasks:number; actualSeconds:number; estimateMinutes:number; estimatedActualSeconds:number}>();
-          for(const t of state.tasks.filter(t=>t.done)){
-            const c=cats.get(t.category)??{category:t.category,completedTasks:0,actualSeconds:0,estimateMinutes:0,estimatedActualSeconds:0};
-            c.completedTasks++;c.actualSeconds+=t.actualSeconds;
-            if(t.estimateMinutes!==null){c.estimateMinutes+=t.estimateMinutes;c.estimatedActualSeconds+=t.actualSeconds;}
-            cats.set(t.category,c);
-          }
-          return json(res,200,{categories:[...cats.values()].map(c=>({...c,averageActualMinutes:c.actualSeconds/60/c.completedTasks,
-            estimatedRatio:c.estimateMinutes?c.estimatedActualSeconds/60/c.estimateMinutes:null})),totalFocusSeconds:state.sessions.filter(s=>s.mode==="focus").reduce((a,s)=>a+s.actualSeconds,0)});
-        }
+        if(path==="/api/statistics")return json(res,200,statistics(state.tasks,state.sessions));
         if(path==="/api/state")return json(res,200,state);
       }
       if(method==="POST"&&path==="/api/tasks"){
